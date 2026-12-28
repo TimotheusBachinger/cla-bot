@@ -54,6 +54,10 @@ class ApiError(Exception):
         self.status = status
 
 
+class SignatureStoreError(Exception):
+    """The signature file can't be read with the given token."""
+
+
 class Api(Protocol):
     def request(self, method: str, path: str, body: Mapping[str, Any] | None = None) -> Any: ...
 
@@ -186,7 +190,22 @@ def committers_from_commits(
 def read_store(api: Api, config: Config) -> SignatureStore:
     path = urllib.parse.quote(config.signatures_path)
     ref = urllib.parse.quote(config.signatures_branch)
-    data = api.request("GET", f"/repos/{config.signatures_repository}/contents/{path}?ref={ref}")
+    try:
+        data = api.request(
+            "GET", f"/repos/{config.signatures_repository}/contents/{path}?ref={ref}"
+        )
+    except ApiError as e:
+        hints = {
+            401: "the cla-token is not a valid GitHub token (expired, revoked or mistyped)",
+            403: "the cla-token lacks access (it needs contents read and write)",
+            404: "the repository, branch or file doesn't exist, or the cla-token can't see it",
+        }
+        if e.status not in hints:
+            raise
+        raise SignatureStoreError(
+            f"Can't read {config.signatures_path} on {config.signatures_branch} of"
+            f" {config.signatures_repository}: {hints[e.status]} (HTTP {e.status})."
+        ) from e
     content = json.loads(base64.b64decode(data["content"]))
     return SignatureStore(entries=list(content["signedContributors"]), sha=data["sha"])
 
@@ -500,6 +519,12 @@ def run(
 
 def main() -> int:
     env = os.environ
+    if not env.get("CLA_TOKEN"):
+        print(
+            "::error::The cla-token input is empty. Store a GitHub token with contents read"
+            " and write on the signatures repository as a secret and pass it as cla-token."
+        )
+        return 1
     config = Config(
         repository=env["GITHUB_REPOSITORY"],
         sign_comment=env["CLA_SIGN_COMMENT"],
@@ -512,15 +537,19 @@ def main() -> int:
     with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
         event = json.load(f)
     api_url = env.get("GITHUB_API_URL", "https://api.github.com")
-    run(
-        mode=env["CLA_MODE"],
-        event_name=env["GITHUB_EVENT_NAME"],
-        event=event,
-        config=config,
-        api=GitHubApi(api_url, env["GITHUB_TOKEN"]),
-        cla_api=GitHubApi(api_url, env["CLA_TOKEN"]),
-        now=datetime.datetime.now(datetime.UTC),
-    )
+    try:
+        run(
+            mode=env["CLA_MODE"],
+            event_name=env["GITHUB_EVENT_NAME"],
+            event=event,
+            config=config,
+            api=GitHubApi(api_url, env["GITHUB_TOKEN"]),
+            cla_api=GitHubApi(api_url, env["CLA_TOKEN"]),
+            now=datetime.datetime.now(datetime.UTC),
+        )
+    except SignatureStoreError as e:
+        print(f"::error::{e}")
+        return 1
     return 0
 
 

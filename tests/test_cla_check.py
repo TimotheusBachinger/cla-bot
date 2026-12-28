@@ -293,6 +293,15 @@ class RenderCommentTest(unittest.TestCase):
         self.assertNotIn("](http://evil)", body)
 
 
+class SignatureStoreErrorTest(unittest.TestCase):
+    def test_bad_token_gives_a_hint_instead_of_a_traceback(self) -> None:
+        signatures = FakeSignatureRepo([])
+        path = f"/repos/{SIG_REPO}/contents/{SIG_PATH}?ref=main"
+        signatures.errors[("GET", path)] = [cc.ApiError(401, "Bad credentials")]
+        with self.assertRaisesRegex(cc.SignatureStoreError, "not a valid GitHub token"):
+            cc.read_store(signatures, CONFIG)
+
+
 class LockTest(unittest.TestCase):
     def test_closed_pr_is_locked(self) -> None:
         api = FakeApi()
