@@ -1,0 +1,54 @@
+# CLA check as a composite action. See README.md for how a repository uses it.
+#
+# Use it only from workflows that run in the base repository (workflow_run,
+# issue_comment, schedule) and pin it to a commit SHA. It never checks out
+# code of the pull request: GitHub fetches this action's files at the pinned
+# commit, and the script reads the pull request through the API.
+name: CLA check
+description: CLA check for pull requests, without pull_request_target.
+
+inputs:
+  mode:
+    description: "check (the pull request of the event), lock (the closed pull request of the event) or sweep (recently updated pull requests)"
+    required: true
+  sign-comment:
+    description: The exact comment that signs the CLA.
+    required: true
+  document-url:
+    description: URL of the CLA document.
+    required: true
+  signatures-repository:
+    description: owner/name of the repository holding the signature file.
+    required: true
+  signatures-branch:
+    description: Branch of the signature file.
+    default: main
+  signatures-path:
+    description: Path of the signature file.
+    default: signatures/version1/cla.json
+  allowlist:
+    description: Comma-separated login patterns that need no signature; "*" matches anything.
+    default: ""
+  cla-token:
+    description: Token with contents read and write on the signatures repository.
+    required: true
+  github-token:
+    description: Token for the pull request (statuses, comments, locking).
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Run the CLA check
+      shell: bash
+      env:
+        CLA_MODE: ${{ inputs.mode }}
+        CLA_SIGN_COMMENT: ${{ inputs.sign-comment }}
+        CLA_DOCUMENT_URL: ${{ inputs.document-url }}
+        CLA_SIGNATURES_REPOSITORY: ${{ inputs.signatures-repository }}
+        CLA_SIGNATURES_BRANCH: ${{ inputs.signatures-branch }}
+        CLA_SIGNATURES_PATH: ${{ inputs.signatures-path }}
+        CLA_ALLOWLIST: ${{ inputs.allowlist }}
+        CLA_TOKEN: ${{ inputs.cla-token }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: python3 "$GITHUB_ACTION_PATH/cla_check.py"
